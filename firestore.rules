@@ -30,18 +30,23 @@ service cloud.firestore {
         && request.auth.token.email == 'haitamito2014@gmail.com'
         && request.auth.token.email_verified == true
         && request.resource.data.role == 'super'
-        && request.resource.data.keys().hasOnly(['email', 'nom', 'role', 'cabinetId', 'acces', 'clientIds', 'clientId']);
+        && request.resource.data.keys().hasOnly(['email', 'nom', 'role', 'cabinetId', 'acces', 'clientIds', 'clientId', 'mustChange']);
       allow create: if signedIn() && request.auth.uid == uid
         && request.auth.token.email_verified == true
         && exists(invPath(request.auth.token.email))
-        && request.resource.data.keys().hasOnly(['email', 'nom', 'role', 'cabinetId', 'acces', 'clientIds', 'clientId'])
+        && request.resource.data.keys().hasOnly(['email', 'nom', 'role', 'cabinetId', 'acces', 'clientIds', 'clientId', 'mustChange'])
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.nom == get(invPath(request.auth.token.email)).data.nom
         && request.resource.data.role == get(invPath(request.auth.token.email)).data.role
         && request.resource.data.cabinetId == get(invPath(request.auth.token.email)).data.cabinetId
         && request.resource.data.acces == get(invPath(request.auth.token.email)).data.acces
         && request.resource.data.clientIds == get(invPath(request.auth.token.email)).data.clientIds
-        && request.resource.data.clientId == get(invPath(request.auth.token.email)).data.clientId;
+        && request.resource.data.clientId == get(invPath(request.auth.token.email)).data.clientId
+        && request.resource.data.get('mustChange', false) == get(invPath(request.auth.token.email)).data.get('temp', false);
+      // La personne peut seulement lever son propre drapeau « mot de passe temporaire »
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChange'])
+        && request.resource.data.mustChange == false;
       allow update: if isSuper()
         || (hasProfile() && me().role == 'admin' && cabActive(me().cabinetId)
             && resource.data.cabinetId == me().cabinetId

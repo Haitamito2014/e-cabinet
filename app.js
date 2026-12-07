@@ -1,17 +1,22 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signOut, updatePassword, setPersistence, inMemoryPersistence } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query, where, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 // Configuration web Firebase (publique par conception : la sécurité est assurée par les règles Firestore)
-const app = initializeApp({
+const CFG = {
   apiKey: 'AIzaSyAvLXdBbUSKavySf83ssqYObslhEjkUb3A',
   authDomain: 'e-cabinet-fbd73.firebaseapp.com',
   projectId: 'e-cabinet-fbd73',
   storageBucket: 'e-cabinet-fbd73.firebasestorage.app',
   messagingSenderId: '666581027642',
   appId: '1:666581027642:web:8abf3a02fed68e54571e03'
-});
+};
+const app = initializeApp(CFG);
 const auth = getAuth(app);
+// Seconde instance, en mémoire seulement : sert à créer le compte d'une autre personne sans déconnecter celui qui invite
+const auth2 = getAuth(initializeApp(CFG, 'creation'));
+setPersistence(auth2, inMemoryPersistence).catch(() => {});
+const SITE = 'https://e-cabinet.navexistech.com';
 const db = getFirestore(app);
 const SUPER_EMAIL = 'haitamito2014@gmail.com';
 
@@ -158,11 +163,12 @@ async function boot() {
         const inv = await getDoc(doc(db, 'invites', email)).catch(() => null);
         if (!inv || !inv.exists()) return noAccess("Aucune invitation n'est associée à cet email. Demandez à votre cabinet de vous inviter.");
         const i = inv.data();
-        await setDoc(ref, { email: user.email, nom: i.nom, role: i.role, cabinetId: i.cabinetId, acces: i.acces, clientIds: i.clientIds, clientId: i.clientId });
+        await setDoc(ref, { email: user.email, nom: i.nom, role: i.role, cabinetId: i.cabinetId, acces: i.acces, clientIds: i.clientIds, clientId: i.clientId, mustChange: !!i.temp });
       }
       snap = await getDoc(ref);
     }
     prof = snap.data();
+    if (prof.mustChange) return pwScreen();
     if (prof.role === 'super') { view = 'cabs'; listen('cabinets', 'all', collection(db, 'cabinets')); listen('invites', 'all', collection(db, 'invites')); return render(); }
     cabId = prof.cabinetId;
     const cs = await getDoc(doc(db, 'cabinets', cabId));
@@ -275,7 +281,7 @@ const V = {
     <div class="card"><h2>Personnes de contact</h2>${(c.contacts || []).map((x, i) => `<div class="contact"><strong>${esc(x.nom)}</strong> <span class="badge">${esc(x.fn)}${i === 0 ? ' · destinataire des emails' : ''}</span><br>${esc(x.email)} · <span class="nw">${esc(x.tel)}</span></div>`).join('') || '<p class="empty">Aucun contact.</p>'}
     <form id="ctf" class="row" style="margin-top:10px"><input id="ctn" placeholder="Nom" required><input id="ctfn" placeholder="Fonction"><input id="cte" type="email" placeholder="Email" required><input id="ctt" placeholder="Téléphone"><button class="btn">Ajouter</button></form></div>
     ${isAdmin() ? `<div class="card"><h2>Accès client à E-cabinet</h2>${us.map(u => `<p>✓ ${esc(u.nom)} <span class="badge">${esc(u.email)}</span></p>`).join('')}${invs.filter(i => !us.some(u => u.email.toLowerCase() === i.id)).map(i => `<p>✉ ${esc(i.nom)} <span class="badge">${esc(i.id)} · invitation en attente</span></p>`).join('')}
-    <form id="icf" class="row" style="margin-top:8px"><input id="icn" placeholder="Nom" required><input id="ice" type="email" placeholder="Email" required><button class="btn pri">Inviter</button></form><p class="sub" style="font-size:13px">La personne crée son compte sur ce site avec cet email, puis voit uniquement les dossiers de ${esc(c.nom)}.</p></div>` : ''}</div>
+    <form id="icf" class="row" style="margin-top:8px"><input id="icn" placeholder="Nom" required><input id="ice" type="email" placeholder="Email" required><button class="btn pri">Inviter</button></form><p class="sub" style="font-size:13px">Un email d'invitation avec mot de passe temporaire s'ouvre ; la personne voit uniquement les dossiers de ${esc(c.nom)}.</p></div>` : ''}</div>
     <div class="card"><h2>Échéances</h2>${ech(E().filter(e => e.clientId === c.id), { noClient: true })}</div></div>`;
   },
   detail() {
@@ -353,7 +359,7 @@ const V = {
     <td>${self ? '<span class="badge">Vous</span>' : `<button class="btn sm del" data-rm="${u.id}">Retirer l'accès</button>`}</td></tr>`; }).join('')}
     ${pend.map(i => `<tr><td>${esc(i.nom)}<br><span class="badge">${esc(i.id)}</span></td><td>${i.role === 'admin' ? 'Admin' : 'Collaborateur'}</td><td><span class="chip s-attente">Invitation en attente</span></td><td><button class="btn sm del" data-irm="${esc(i.id)}">Annuler</button></td></tr>`).join('')}</tbody></table></div>
     <h3 style="margin:16px 0 8px">Inviter un collaborateur</h3><form id="uf" class="row"><input id="un" placeholder="Nom complet" required><input id="ue" type="email" placeholder="Email" required><select id="ur"><option value="collab">Collaborateur</option><option value="admin">Admin</option></select><select id="ua"><option value="tous">Voit tous les clients</option><option value="selection">Clients choisis ensuite</option></select><button class="btn pri">Inviter</button></form>
-    <p class="sub" style="font-size:13px">La personne va sur ce site, clique sur « Créer mon compte » avec cet email, choisit son mot de passe et confirme son email. Les changements de droits s'appliquent à sa prochaine connexion.</p></div>
+    <p class="sub" style="font-size:13px">Le compte est créé avec un mot de passe temporaire et un email d'invitation prêt à envoyer s'ouvre. La personne confirme son email puis choisit son mot de passe à la première connexion.</p></div>
     <div class="card"><h2>Modèles d'échéances mensuelles</h2><p class="sub">Indiquez le jour limite de chaque échéance dans le mois. Les échéances sont générées pour chaque client selon ses modules.</p><div class="scroll"><table><thead><tr><th>Échéance</th><th>Module</th><th>Jour limite</th><th>Pièces demandées (séparées par « ; »)</th><th></th></tr></thead><tbody>${L('modelesEch').sort((a, b) => a.nom.localeCompare(b.nom)).map(m => `<tr><td><input data-men="${m.id}" value="${esc(m.nom)}"></td><td><select data-mem="${m.id}">${Object.entries(MOD).map(([k, v]) => `<option value="${k}" ${m.mod === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td><td><input type="number" min="1" max="31" style="width:5em" data-mej="${m.id}" value="${m.jour || ''}" placeholder="?"></td><td><input data-mep="${m.id}" value="${esc((m.pieces || []).join(' ; '))}" style="width:100%"></td><td><button class="btn sm del" data-merm="${m.id}" aria-label="Supprimer">✕</button></td></tr>`).join('')}</tbody></table></div><p><button class="btn" id="meadd">+ Ajouter un modèle</button></p></div>`;
   },
   home() {
@@ -378,12 +384,12 @@ const V = {
     const F = (k, l, t = 'text') => `<label>${l}<input id="cf_${k}" type="${t}" value="${esc(ed[k] ?? '')}"></label>`;
     const hasDemo = cs.some(c => c.demo);
     return `<div class="head"><div><h1>Cabinets</h1><p class="sub">${n('actif')} actif(s) · ${n('demande') + n('paye')} en attente de validation</p></div><div class="row">${hasDemo ? '' : '<button class="btn" id="cdemo">Créer le cabinet de démonstration</button>'}<button class="btn pri" id="cnew">Nouveau cabinet</button></div></div>
-    ${hasDemo ? '' : `<div class="card" id="demoform" hidden><h2>Cabinet de démonstration</h2><p class="sub">Un cabinet « Cabinet Démo » actif est créé, avec une invitation admin pour l'email ci-dessous. Astuce : utilisez <strong>haitamito2014+demo@gmail.com</strong>, qui arrive dans votre boîte Gmail mais compte comme un autre compte.</p><form id="dmf" class="row"><input id="dme" type="email" value="haitamito2014+demo@gmail.com" required style="min-width:18em"><button class="btn pri">Créer</button></form></div>`}
+    ${hasDemo ? '' : `<div class="card" id="demoform" hidden><h2>Cabinet de démonstration</h2><p class="sub">Un cabinet « Cabinet Démo » actif est créé, avec un compte admin (mot de passe temporaire) pour l'email ci-dessous. Astuce : utilisez <strong>haitamito2014+demo@gmail.com</strong>, qui arrive dans votre boîte Gmail mais compte comme un autre compte.</p><form id="dmf" class="row"><input id="dme" type="email" value="haitamito2014+demo@gmail.com" required style="min-width:18em"><button class="btn pri">Créer</button></form></div>`}
     <div class="steps"><div class="step"><p><b>1</b>Demande reçue</p><p class="sub">Vous créez la fiche du cabinet.</p></div><div class="step"><p><b>2</b>Paiement reçu</p><p class="sub">Vous confirmez le règlement.</p></div><div class="step"><p><b>3</b>Validation</p><p class="sub">Vous activez : l'admin du cabinet reçoit son invitation.</p></div></div>
     ${ed ? `<div class="card"><h2>${editCab === 'new' ? 'Nouveau cabinet' : 'Modifier : ' + esc(ed.nom)}</h2><form id="cf"><div class="f2">${F('nom', 'Nom du cabinet')}${F('ville', 'Ville')}${F('contactNom', "Nom de l'admin du cabinet")}${F('contactEmail', "Email de l'admin", 'email')}<label>Formule<select id="cf_plan">${PLANS.map(p => `<option ${ed.plan === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label><label>Couleur<input id="cf_color" type="color" value="${esc(ed.color || '#1f5fd1')}"></label>${F('ice', 'ICE')}${F('if', 'IF')}${F('rc', 'RC')}${F('adresse', 'Adresse')}${F('tel', 'Téléphone')}</div><p class="row" style="margin-top:12px"><button type="button" class="btn" id="ccancel">Annuler</button><button class="btn pri">Enregistrer</button></p></form></div>` : ''}
     <div class="card">${cs.length ? `<div class="scroll"><table><thead><tr><th>Cabinet</th><th>Admin</th><th>Formule</th><th>Statut</th><th>Action</th></tr></thead><tbody>${cs.map(c => `<tr><td><span class="row"><span class="mark" style="background:${esc(c.color)};width:28px;height:28px;font-size:12px">${initials(c.nom)}</span>${esc(c.nom)}</span><span class="badge">${esc(c.ville)}</span></td><td>${esc(c.contactNom)}<br><span class="badge">${esc(c.contactEmail)}</span>${c.etat === 'actif' ? (L('invites').some(i => i.id === (c.contactEmail || '').toLowerCase() && i.cabinetId === c.id) ? '<br><span class="badge">✓ Invitation admin active</span>' : `<br><button class="link" data-reinv="${c.id}">Créer l'invitation admin</button>`) : ''}</td><td>${esc(c.plan)}</td><td><span class="chip ${ETAT[c.etat]?.[1]}">${ETAT[c.etat]?.[0]}</span>${c.demo ? ' <span class="mod">Démo</span>' : ''}</td>
     <td class="nw">${{ demande: `<button class="btn sm" data-pay="${c.id}">Paiement reçu</button>`, paye: `<button class="btn sm pri" data-val="${c.id}">Valider et activer</button>`, actif: `<button class="btn sm del" data-sus="${c.id}">Suspendre</button>`, suspendu: `<button class="btn sm" data-sus="${c.id}">Réactiver</button>` }[c.etat] || ''} <button class="btn sm" data-edit="${c.id}">Modifier</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Aucun cabinet. Créez le premier avec « Nouveau cabinet ».</p>'}</div>
-    <p class="sub" style="font-size:13px">À l'activation, une invitation est créée pour l'email de l'admin : il va sur le site, clique sur « Créer mon compte » avec cet email et choisit son mot de passe.</p>`;
+    <p class="sub" style="font-size:13px">À l'activation, le compte de l'admin est créé avec un mot de passe temporaire et l'email d'invitation s'ouvre, prêt à envoyer depuis Gmail ou Outlook.</p>`;
   }
 };
 
@@ -509,10 +515,58 @@ async function seedDemo() {
 
 async function inviteAdmin(c, oldEmail) {
   const em = (c.contactEmail || '').trim().toLowerCase(); if (!em) return toast("Renseignez l'email de l'admin du cabinet");
-  await run(setDoc(doc(db, 'invites', em), { nom: c.contactNom || em, role: 'admin', cabinetId: c.id, acces: 'tous', clientIds: [], clientId: null }), 'Invitation admin créée pour ' + em);
+  await invite(em, { nom: c.contactNom || em, role: 'admin', cabinetId: c.id, acces: 'tous', clientIds: [], clientId: null }, c.nom);
   const old = (oldEmail || '').trim().toLowerCase();
   if (old && old !== em) await deleteDoc(doc(db, 'invites', old)).catch(() => {});
 }
+
+/* ---------- Comptes créés par invitation, avec mot de passe temporaire ---------- */
+function genPw() {
+  const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', '!@#$%*?'];
+  const r = n => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; };
+  const all = sets.join(''); const c = sets.map(x => x[r(x.length)]);
+  while (c.length < 14) c.push(all[r(all.length)]);
+  for (let i = c.length - 1; i > 0; i--) { const j = r(i + 1); [c[i], c[j]] = [c[j], c[i]]; }
+  return c.join('');
+}
+async function createAccount(email) {
+  const pw = genPw();
+  try {
+    const cr = await createUserWithEmailAndPassword(auth2, email, pw);
+    await sendEmailVerification(cr.user).catch(() => {});
+    await signOut(auth2);
+    return { pw };
+  } catch (e) { if (e.code === 'auth/email-already-in-use') return { existed: true }; throw e; }
+}
+// Crée l'invitation (droits), le compte (mot de passe temporaire) et prépare l'email d'invitation
+async function invite(email, data, cabNom) {
+  email = email.trim().toLowerCase();
+  let acc; try { acc = await createAccount(email); } catch (e) { toast(errMsg(e)); return; }
+  await run(setDoc(doc(db, 'invites', email), { ...data, temp: !acc.existed }));
+  const prenom = (data.nom || '').split(' ')[0] || 'Madame, Monsieur';
+  const role = { admin: 'administrateur', collab: 'collaborateur', client: 'client' }[data.role] || 'utilisateur';
+  const body = acc.existed
+    ? `Bonjour ${prenom},\n\nVotre accès E-cabinet (${cabNom}) est prêt, en tant que ${role}.\n\nAdresse : ${SITE}\nIdentifiant : ${email}\n\nUn compte existe déjà pour cette adresse : connectez-vous avec votre mot de passe habituel. Si vous ne l'avez plus, utilisez « Mot de passe oublié » sur la page de connexion.\n\nBien cordialement,\n\n${prof.nom}`
+    : `Bonjour ${prenom},\n\nVotre accès E-cabinet (${cabNom}) est prêt, en tant que ${role}.\n\nAdresse : ${SITE}\nIdentifiant : ${email}\nMot de passe temporaire : ${acc.pw}\n\nPour activer votre accès :\n1. Confirmez votre adresse email avec le lien que vous recevez dans un message séparé (expéditeur noreply@e-cabinet-fbd73.firebaseapp.com, pensez à vérifier vos spams).\n2. Connectez-vous avec le mot de passe temporaire ci-dessus.\n3. Choisissez votre mot de passe personnel : il vous est demandé dès la première connexion.\n\nPour votre sécurité, ne transférez pas cet email et supprimez-le après votre première connexion.\n\nBien cordialement,\n\n${prof.nom}`;
+  showMail({ to: email, cc: '', su: `Votre accès E-cabinet – ${cabNom}`, b: body });
+  toast(acc.existed ? 'Invitation créée (compte déjà existant)' : 'Compte créé avec un mot de passe temporaire');
+}
+function pwScreen() {
+  $('root').innerHTML = `<div class="auth"><form class="abox" id="pwf"><div class="logo"><span class="mark">E</span><span>E-cabinet</span></div><h1>Choisissez votre mot de passe</h1>
+  <p class="sub">Première connexion : remplacez le mot de passe temporaire par un mot de passe personnel.</p>
+  <label for="np">Nouveau mot de passe</label><input id="np" type="password" autocomplete="new-password" required minlength="10">
+  <label for="np2">Confirmer</label><input id="np2" type="password" autocomplete="new-password" required minlength="10">
+  <p class="sub" style="font-size:13px">10 caractères minimum, avec une majuscule, une minuscule et un chiffre.</p>${authErr ? `<p class="err">${esc(authErr)}</p>` : ''}
+  <button class="btn pri">Enregistrer et continuer</button><button type="button" class="link" id="logout" style="margin-top:10px">Se déconnecter</button></form></div>`;
+}
+document.addEventListener('submit', async ev => {
+  if (ev.target.id !== 'pwf') return; ev.preventDefault(); ev.stopImmediatePropagation(); authErr = '';
+  const pw = $('np').value;
+  if (pw !== $('np2').value) { authErr = 'Les deux mots de passe ne correspondent pas.'; return pwScreen(); }
+  if (pw.length < 10 || !/[a-z]/.test(pw) || !/[A-Z]/.test(pw) || !/\d/.test(pw)) { authErr = 'Mot de passe trop faible.'; return pwScreen(); }
+  try { await updatePassword(auth.currentUser, pw); await updateDoc(doc(db, 'users', user.uid), { mustChange: false }); toast('Mot de passe enregistré'); boot(); }
+  catch (e) { authErr = e.code === 'auth/requires-recent-login' ? 'Pour des raisons de sécurité, reconnectez-vous puis réessayez.' : errMsg(e); pwScreen(); }
+}, true);
 
 /* ---------- Événements ---------- */
 document.addEventListener('click', async ev => {
@@ -626,12 +680,12 @@ document.addEventListener('submit', async ev => {
     await run(addDoc(col('clients'), { nom: $('nn').value.trim(), ice: $('ni').value.trim(), dom: $('nd').value, ville: $('nv').value.trim(), email: $('nm').value.trim(), sal: +$('ns').value || 0, mods, resp: r, respNom: ru?.nom || '', contacts: [{ nom: $('ncn').value.trim(), fn: $('ncf2').value.trim(), email: $('nce').value.trim(), tel: $('nct').value.trim() }] }), 'Client créé');
     return render();
   }
-  if (f.id === 'icf') { const em = $('ice').value.trim().toLowerCase(); return run(setDoc(doc(db, 'invites', em), { nom: $('icn').value.trim(), role: 'client', cabinetId: cabId, acces: 'tous', clientIds: [], clientId: selClient }), 'Invitation créée pour ' + em); }
-  if (f.id === 'uf') { const em = $('ue').value.trim().toLowerCase(); return run(setDoc(doc(db, 'invites', em), { nom: $('un').value.trim(), role: $('ur').value, cabinetId: cabId, acces: $('ua').value, clientIds: [], clientId: null }), 'Invitation créée pour ' + em); }
+  if (f.id === 'icf') return invite($('ice').value, { nom: $('icn').value.trim(), role: 'client', cabinetId: cabId, acces: 'tous', clientIds: [], clientId: selClient }, (L('cab')[0] || cab).nom);
+  if (f.id === 'uf') return invite($('ue').value, { nom: $('un').value.trim(), role: $('ur').value, cabinetId: cabId, acces: $('ua').value, clientIds: [], clientId: null }, (L('cab')[0] || cab).nom);
   if (f.id === 'dmf') {
     const em = $('dme').value.trim().toLowerCase();
     const r = await run(addDoc(collection(db, 'cabinets'), { nom: 'Cabinet Démo', ville: 'Casablanca', contactNom: 'Admin Démo', contactEmail: em, plan: 'Pro', color: '#1f5fd1', ice: '001122334000055', if: '40123456', rc: 'Casablanca 456789', adresse: '45, bd Zerktouni, Casablanca', tel: '05 22 00 00 00', etat: 'actif', demo: true }));
-    return run(setDoc(doc(db, 'invites', em), { nom: 'Admin Démo', role: 'admin', cabinetId: r.id, acces: 'tous', clientIds: [], clientId: null }), 'Cabinet Démo créé, invitation pour ' + em);
+    return invite(em, { nom: 'Admin Démo', role: 'admin', cabinetId: r.id, acces: 'tous', clientIds: [], clientId: null }, 'Cabinet Démo');
   }
   if (f.id === 'cf') {
     const g = k => $('cf_' + k).value.trim(); const data = { nom: g('nom'), ville: g('ville'), contactNom: g('contactNom'), contactEmail: g('contactEmail').toLowerCase(), plan: g('plan'), color: g('color'), ice: g('ice'), if: g('if'), rc: g('rc'), adresse: g('adresse'), tel: g('tel') };
