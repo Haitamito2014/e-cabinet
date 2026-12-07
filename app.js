@@ -122,7 +122,7 @@ function verifyScreen() {
   <button class="btn pri" id="vdone">J'ai confirmé mon email</button><button class="btn" id="vsend">Renvoyer le lien</button><button class="link" id="logout" style="margin-top:10px">Se déconnecter</button></div></div>`;
 }
 function noAccess(msg) {
-  $('root').innerHTML = `<div class="auth"><div class="abox"><div class="logo"><span class="mark">E</span><span>E-cabinet</span></div><h1>Accès non disponible</h1><p class="sub">${esc(msg)}</p><button class="btn" id="logout">Se déconnecter</button></div></div>`;
+  $('root').innerHTML = `<div class="auth"><div class="abox"><div class="logo"><span class="mark">E</span><span>E-cabinet</span></div><h1>Accès non disponible</h1><p class="sub">${esc(msg)}</p><p class="sub">Compte connecté : <strong>${esc(user?.email)}</strong></p><button class="btn pri" id="retry">Réessayer</button><button class="btn" id="logout">Se déconnecter</button></div></div>`;
 }
 document.addEventListener('submit', async ev => {
   if (ev.target.id !== 'af') return; ev.preventDefault(); authErr = ''; authInfo = '';
@@ -381,7 +381,7 @@ const V = {
     ${hasDemo ? '' : `<div class="card" id="demoform" hidden><h2>Cabinet de démonstration</h2><p class="sub">Un cabinet « Cabinet Démo » actif est créé, avec une invitation admin pour l'email ci-dessous. Astuce : utilisez <strong>haitamito2014+demo@gmail.com</strong>, qui arrive dans votre boîte Gmail mais compte comme un autre compte.</p><form id="dmf" class="row"><input id="dme" type="email" value="haitamito2014+demo@gmail.com" required style="min-width:18em"><button class="btn pri">Créer</button></form></div>`}
     <div class="steps"><div class="step"><p><b>1</b>Demande reçue</p><p class="sub">Vous créez la fiche du cabinet.</p></div><div class="step"><p><b>2</b>Paiement reçu</p><p class="sub">Vous confirmez le règlement.</p></div><div class="step"><p><b>3</b>Validation</p><p class="sub">Vous activez : l'admin du cabinet reçoit son invitation.</p></div></div>
     ${ed ? `<div class="card"><h2>${editCab === 'new' ? 'Nouveau cabinet' : 'Modifier : ' + esc(ed.nom)}</h2><form id="cf"><div class="f2">${F('nom', 'Nom du cabinet')}${F('ville', 'Ville')}${F('contactNom', "Nom de l'admin du cabinet")}${F('contactEmail', "Email de l'admin", 'email')}<label>Formule<select id="cf_plan">${PLANS.map(p => `<option ${ed.plan === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label><label>Couleur<input id="cf_color" type="color" value="${esc(ed.color || '#1f5fd1')}"></label>${F('ice', 'ICE')}${F('if', 'IF')}${F('rc', 'RC')}${F('adresse', 'Adresse')}${F('tel', 'Téléphone')}</div><p class="row" style="margin-top:12px"><button type="button" class="btn" id="ccancel">Annuler</button><button class="btn pri">Enregistrer</button></p></form></div>` : ''}
-    <div class="card">${cs.length ? `<div class="scroll"><table><thead><tr><th>Cabinet</th><th>Admin</th><th>Formule</th><th>Statut</th><th>Action</th></tr></thead><tbody>${cs.map(c => `<tr><td><span class="row"><span class="mark" style="background:${esc(c.color)};width:28px;height:28px;font-size:12px">${initials(c.nom)}</span>${esc(c.nom)}</span><span class="badge">${esc(c.ville)}</span></td><td>${esc(c.contactNom)}<br><span class="badge">${esc(c.contactEmail)}</span></td><td>${esc(c.plan)}</td><td><span class="chip ${ETAT[c.etat]?.[1]}">${ETAT[c.etat]?.[0]}</span>${c.demo ? ' <span class="mod">Démo</span>' : ''}</td>
+    <div class="card">${cs.length ? `<div class="scroll"><table><thead><tr><th>Cabinet</th><th>Admin</th><th>Formule</th><th>Statut</th><th>Action</th></tr></thead><tbody>${cs.map(c => `<tr><td><span class="row"><span class="mark" style="background:${esc(c.color)};width:28px;height:28px;font-size:12px">${initials(c.nom)}</span>${esc(c.nom)}</span><span class="badge">${esc(c.ville)}</span></td><td>${esc(c.contactNom)}<br><span class="badge">${esc(c.contactEmail)}</span>${c.etat === 'actif' ? (L('invites').some(i => i.id === (c.contactEmail || '').toLowerCase() && i.cabinetId === c.id) ? '<br><span class="badge">✓ Invitation admin active</span>' : `<br><button class="link" data-reinv="${c.id}">Créer l'invitation admin</button>`) : ''}</td><td>${esc(c.plan)}</td><td><span class="chip ${ETAT[c.etat]?.[1]}">${ETAT[c.etat]?.[0]}</span>${c.demo ? ' <span class="mod">Démo</span>' : ''}</td>
     <td class="nw">${{ demande: `<button class="btn sm" data-pay="${c.id}">Paiement reçu</button>`, paye: `<button class="btn sm pri" data-val="${c.id}">Valider et activer</button>`, actif: `<button class="btn sm del" data-sus="${c.id}">Suspendre</button>`, suspendu: `<button class="btn sm" data-sus="${c.id}">Réactiver</button>` }[c.etat] || ''} <button class="btn sm" data-edit="${c.id}">Modifier</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Aucun cabinet. Créez le premier avec « Nouveau cabinet ».</p>'}</div>
     <p class="sub" style="font-size:13px">À l'activation, une invitation est créée pour l'email de l'admin : il va sur le site, clique sur « Créer mon compte » avec cet email et choisit son mot de passe.</p>`;
   }
@@ -507,6 +507,13 @@ async function seedDemo() {
   toast('Données de démonstration chargées');
 }
 
+async function inviteAdmin(c, oldEmail) {
+  const em = (c.contactEmail || '').trim().toLowerCase(); if (!em) return toast("Renseignez l'email de l'admin du cabinet");
+  await run(setDoc(doc(db, 'invites', em), { nom: c.contactNom || em, role: 'admin', cabinetId: c.id, acces: 'tous', clientIds: [], clientId: null }), 'Invitation admin créée pour ' + em);
+  const old = (oldEmail || '').trim().toLowerCase();
+  if (old && old !== em) await deleteDoc(doc(db, 'invites', old)).catch(() => {});
+}
+
 /* ---------- Événements ---------- */
 document.addEventListener('click', async ev => {
   const t = ev.target.closest('button,a,[data-e],[data-c],[data-inv],#mbg'); if (!t) return;
@@ -515,6 +522,7 @@ document.addEventListener('click', async ev => {
   if (t.id === 'logout') { $('modal').innerHTML = ''; return signOut(auth); }
   if (t.id === 'vsend') { await sendEmailVerification(user).then(() => { authErr = ''; toast('Lien renvoyé'); }).catch(e => { authErr = errMsg(e); verifyScreen(); }); return; }
   if (t.id === 'vdone') { await user.reload(); if (auth.currentUser.emailVerified) { user = auth.currentUser; return boot(); } authErr = "L'email n'est pas encore confirmé. Cliquez sur le lien reçu, puis réessayez."; return verifyScreen(); }
+  if (t.id === 'retry') return boot();
   if (!prof) return;
   if (t.id === 'mbg') { if (ev.target === t) $('modal').innerHTML = ''; return; }
   if (d.mail) { ev.stopPropagation(); const e = E().find(x => x.id === d.mail); if (e) showMail(mail(e)); return; }
@@ -573,11 +581,12 @@ document.addEventListener('click', async ev => {
   if (d.pay) return run(updateDoc(doc(db, 'cabinets', d.pay), { etat: 'paye' }), 'Paiement enregistré');
   if (d.sus) { const c = L('cabinets').find(x => x.id === d.sus); return run(updateDoc(doc(db, 'cabinets', c.id), { etat: c.etat === 'actif' ? 'suspendu' : 'actif' }), c.etat === 'actif' ? 'Cabinet suspendu' : 'Cabinet réactivé'); }
   if (d.val) {
-    const c = L('cabinets').find(x => x.id === d.val); const em = (c.contactEmail || '').trim().toLowerCase();
-    if (!em) return toast("Renseignez d'abord l'email de l'admin du cabinet");
-    await run(setDoc(doc(db, 'invites', em), { nom: c.contactNom || em, role: 'admin', cabinetId: c.id, acces: 'tous', clientIds: [], clientId: null }));
-    return run(updateDoc(doc(db, 'cabinets', c.id), { etat: 'actif' }), 'Cabinet activé, invitation créée pour ' + em);
+    const c = L('cabinets').find(x => x.id === d.val);
+    if (!(c.contactEmail || '').trim()) return toast("Renseignez d'abord l'email de l'admin du cabinet");
+    await inviteAdmin(c);
+    return run(updateDoc(doc(db, 'cabinets', c.id), { etat: 'actif' }), 'Cabinet activé');
   }
+  if (d.reinv) return inviteAdmin(L('cabinets').find(x => x.id === d.reinv));
 });
 document.addEventListener('change', async ev => {
   const t = ev.target, d = t.dataset; if (!prof) return;
@@ -627,7 +636,11 @@ document.addEventListener('submit', async ev => {
   if (f.id === 'cf') {
     const g = k => $('cf_' + k).value.trim(); const data = { nom: g('nom'), ville: g('ville'), contactNom: g('contactNom'), contactEmail: g('contactEmail').toLowerCase(), plan: g('plan'), color: g('color'), ice: g('ice'), if: g('if'), rc: g('rc'), adresse: g('adresse'), tel: g('tel') };
     if (editCab === 'new') await run(addDoc(collection(db, 'cabinets'), { ...data, etat: 'demande' }), 'Cabinet créé');
-    else await run(updateDoc(doc(db, 'cabinets', editCab), data), 'Cabinet mis à jour');
+    else {
+      const before = L('cabinets').find(c => c.id === editCab);
+      await run(updateDoc(doc(db, 'cabinets', editCab), data), 'Cabinet mis à jour');
+      if (before?.etat === 'actif' && data.contactEmail && data.contactEmail !== before.contactEmail) await inviteAdmin({ ...before, ...data }, before.contactEmail);
+    }
     editCab = null; return render();
   }
 });
