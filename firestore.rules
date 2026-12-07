@@ -1,0 +1,134 @@
+rules_version = '2';
+// E-cabinet : chaque cabinet est cloisonné, chaque rôle ne voit que ce qui le concerne.
+// Rôles : super (Northfare), admin (admin du cabinet), collab (collaborateur), client (utilisateur d'un client du cabinet).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function uPath() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function hasProfile() { return signedIn() && exists(uPath()); }
+    function me() { return get(uPath()).data; }
+    function isSuper() { return hasProfile() && me().role == 'super'; }
+    function cabActive(cab) { return get(/databases/$(database)/documents/cabinets/$(cab)).data.etat == 'actif'; }
+    function inCab(cab) { return hasProfile() && me().cabinetId == cab && cabActive(cab); }
+    function isAdmin(cab) { return inCab(cab) && me().role == 'admin'; }
+    function isStaff(cab) { return inCab(cab) && me().role in ['admin', 'collab']; }
+    function staffSees(cab, cid) {
+      return isStaff(cab) && (me().role == 'admin' || me().acces == 'tous' || cid in me().clientIds);
+    }
+    function clientIs(cab, cid) { return inCab(cab) && me().role == 'client' && me().clientId == cid; }
+    function sees(cab, cid) { return staffSees(cab, cid) || clientIs(cab, cid); }
+    function invPath(email) { return /databases/$(database)/documents/invites/$(email); }
+
+    // Profils utilisateurs : créés par la personne elle-même, uniquement à partir d'une invitation
+    // et avec un email vérifié. Les droits sont recopiés de l'invitation, jamais choisis librement.
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isSuper()
+        || (hasProfile() && me().role == 'admin' && resource.data.cabinetId == me().cabinetId));
+      // Le super-admin (Northfare) est fixé ici, avec un email vérifié.
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.auth.token.email == 'haitamito2014@gmail.com'
+        && request.auth.token.email_verified == true
+        && request.resource.data.role == 'super'
+        && request.resource.data.keys().hasOnly(['email', 'nom', 'role', 'cabinetId', 'acces', 'clientIds', 'clientId']);
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && exists(invPath(request.auth.token.email))
+        && request.resource.data.keys().hasOnly(['email', 'nom', 'role', 'cabinetId', 'acces', 'clientIds', 'clientId'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.nom == get(invPath(request.auth.token.email)).data.nom
+        && request.resource.data.role == get(invPath(request.auth.token.email)).data.role
+        && request.resource.data.cabinetId == get(invPath(request.auth.token.email)).data.cabinetId
+        && request.resource.data.acces == get(invPath(request.auth.token.email)).data.acces
+        && request.resource.data.clientIds == get(invPath(request.auth.token.email)).data.clientIds
+        && request.resource.data.clientId == get(invPath(request.auth.token.email)).data.clientId;
+      allow update: if isSuper()
+        || (hasProfile() && me().role == 'admin' && cabActive(me().cabinetId)
+            && resource.data.cabinetId == me().cabinetId
+            && request.resource.data.cabinetId == me().cabinetId
+            && resource.data.role != 'super'
+            && request.resource.data.role in ['admin', 'collab', 'client']
+            && request.resource.data.email == resource.data.email
+            && uid != request.auth.uid);
+      allow delete: if isSuper()
+        || (hasProfile() && me().role == 'admin' && cabActive(me().cabinetId)
+            && resource.data.cabinetId == me().cabinetId && resource.data.role != 'super'
+            && uid != request.auth.uid);
+    }
+
+    // Invitations (identifiant = email en minuscules)
+    match /invites/{email} {
+      allow read: if signedIn() && (request.auth.token.email == email || isSuper()
+        || (hasProfile() && me().role == 'admin' && resource.data.cabinetId == me().cabinetId));
+      allow create, update: if isSuper()
+        || (isAdmin(request.resource.data.cabinetId)
+            && request.resource.data.role in ['admin', 'collab', 'client']);
+      allow delete: if isSuper() || isAdmin(resource.data.cabinetId);
+    }
+
+    // Cabinets : gérés uniquement par le super-admin. Les membres lisent leur propre cabinet.
+    match /cabinets/{cab} {
+      allow read: if isSuper() || (hasProfile() && me().cabinetId == cab);
+      allow write: if isSuper();
+
+      match /clients/{cid} {
+        allow read: if isSuper() || sees(cab, cid);
+        allow create, delete: if isAdmin(cab);
+        allow update: if isAdmin(cab) || staffSees(cab, cid);
+      }
+
+      match /echeances/{id} {
+        allow read: if isSuper() || sees(cab, resource.data.clientId);
+        allow create: if staffSees(cab, request.resource.data.clientId);
+        allow delete: if staffSees(cab, resource.data.clientId);
+        allow update: if (staffSees(cab, resource.data.clientId)
+                          && request.resource.data.clientId == resource.data.clientId)
+          || (clientIs(cab, resource.data.clientId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pieces', 'msgs', 'statut'])
+              && request.resource.data.statut in [resource.data.statut, 'recues']);
+      }
+
+      match /factures/{id} {
+        allow read: if isSuper() || staffSees(cab, resource.data.clientId)
+          || (clientIs(cab, resource.data.clientId) && resource.data.statut != 'brouillon');
+        allow create: if staffSees(cab, request.resource.data.clientId);
+        allow update, delete: if staffSees(cab, resource.data.clientId)
+          && (request.resource == null || request.resource.data.clientId == resource.data.clientId);
+      }
+
+      match /salaries/{id} {
+        allow read: if staffSees(cab, resource.data.clientId) || clientIs(cab, resource.data.clientId);
+        allow create: if staffSees(cab, request.resource.data.clientId);
+        allow update, delete: if staffSees(cab, resource.data.clientId);
+      }
+
+      // Métadonnées des documents, et contenu des fichiers dans une collection séparée
+      match /documents/{id} {
+        allow read: if sees(cab, resource.data.clientId);
+        allow create: if sees(cab, request.resource.data.clientId);
+        allow delete: if staffSees(cab, resource.data.clientId);
+      }
+      match /fichiers/{id} {
+        allow read: if sees(cab, resource.data.clientId);
+        allow create: if sees(cab, request.resource.data.clientId)
+          && request.resource.data.data.size() < 950000;
+        allow delete: if staffSees(cab, resource.data.clientId);
+      }
+
+      // Modèles d'échéances et modèles RH : lus par l'équipe, modifiés par l'admin
+      match /modelesEch/{id} {
+        allow read: if isStaff(cab);
+        allow write: if isAdmin(cab);
+      }
+      match /modelesRH/{id} {
+        allow read: if isStaff(cab);
+        allow write: if isAdmin(cab);
+      }
+    }
+
+    // Tout le reste est fermé.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
