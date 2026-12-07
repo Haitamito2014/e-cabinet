@@ -4,6 +4,6 @@ Maquette cliquable d'E-cabinet, portail de suivi pour cabinets comptables, paie 
 
 Données fictives, rien n'est enregistré.
 
-Application : https://haitamito2014.github.io/e-cabinet/ (connexion sécurisée Firebase)
+Application : https://e-cabinet.navexistech.com/ (connexion sécurisée Firebase)
 
-Maquette de démo : https://haitamito2014.github.io/e-cabinet/maquette.html
+Maquette de démo : https://e-cabinet.navexistech.com/maquette.html
